@@ -20,10 +20,14 @@ anp-16-daily-jots-generator/
 │   ├── daily-jots-generator.test.log    ← Raw Jest output
 │   ├── daily-jots-generator.test.txt    ← Plaintext test summary
 │   └── daily-jots-generator.test.md     ← Markdown test report
+├── youtube/
+│   └── PREP.md                          ← YouTube packaging, TTS prompt, and walkthrough scripts
 ├── README.md                            ← User guide and quick start
 ├── CODE_DOCUMENTATION.md                ← This file
 ├── DESIGN_PHILOSOPHY.md                 ← Design rationale
 ├── SECURITY.md                          ← Security audit log
+├── RELEASE_NOTES.md                     ← Version changelog (v0.0.10)
+├── SOCIAL_MEDIA.md                      ← Release announcement drafts
 ├── ds.md                                ← Deep audit and resolution log
 └── LICENSE                              ← GNU GPLv3 license
 ```

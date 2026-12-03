@@ -1,3 +1,9 @@
+/**
+ * @file daily-jots-generator.js
+ * @description Amplenote plugin entry point that prompts for Daily Jot configuration and
+ * inserts a formatted bulleted list of `@~/tag/Month Day, Year` references plus a summary bullet.
+ */
+
 import {
     formatGenerationSummary,
     generateDates,
@@ -45,6 +51,9 @@ const plugin = {
         /**
          * Prompts for tag, start date, day count, and sort order, remembers defaults in
          * Previous Parameters [Do not Edit!], and inserts formatted Daily Jots bullet entries at the cursor.
+         *
+         * @param {object} app - Amplenote plugin app API object.
+         * @returns {Promise<string>} - Empty string after cursor insertion, cancellation, or error handling.
          */
         "List": async function (app) {
             try {
