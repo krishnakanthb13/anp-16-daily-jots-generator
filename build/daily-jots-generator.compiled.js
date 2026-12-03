@@ -22,6 +22,8 @@ var PROMPT_INPUTS = {
   ]
 };
 var CANCEL_MESSAGE = "Daily Jots generation cancelled.";
+var INSERT_FALLBACK_MESSAGE = "Couldn't insert the Daily Jots list at the cursor. Place your cursor inside a note and run the generator again.";
+var LARGE_LIST_CONFIRM_THRESHOLD = 366;
 var DATE_LOCALE = "en-US";
 var MS_PER_SECOND = 1e3;
 var EPOCH_SECONDS_THRESHOLD = 1e11;
@@ -31,7 +33,8 @@ function toUnixSeconds(date) {
   return Math.floor(date.getTime() / MS_PER_SECOND);
 }
 function getSuffix(day) {
-  if (day >= 11 && day <= 13) return "th";
+  const lastTwo = day % 100;
+  if (lastTwo >= 11 && lastTwo <= 13) return "th";
   switch (day % 10) {
     case 1:
       return "st";
@@ -43,21 +46,42 @@ function getSuffix(day) {
       return "th";
   }
 }
+function hasUnsafeTagChars(value) {
+  for (let i = 0; i < value.length; i++) {
+    const code = value.charCodeAt(i);
+    if (code <= 31 || code === 127 || code === 92) return true;
+  }
+  return false;
+}
 function normalizeTagInput(tagInput) {
-  if (Array.isArray(tagInput)) {
-    const first = String(tagInput[0] || "").trim();
-    return first || DEFAULT_TAG;
+  const raw = Array.isArray(tagInput) ? tagInput[0] : tagInput;
+  if (raw == null) return DEFAULT_TAG;
+  const first = String(raw).split(",")[0].trim().replace(/^#/, "").replace(/^@~\//, "").replace(/^\/+|\/+$/g, "").trim();
+  if (!first || hasUnsafeTagChars(first)) {
+    return DEFAULT_TAG;
   }
-  if (typeof tagInput === "string") {
-    const first = tagInput.split(",")[0].trim();
-    return first || DEFAULT_TAG;
-  }
-  return DEFAULT_TAG;
+  return first;
 }
 function epochToDate(epochValue, fallbackDate) {
   const ms = epochValue < EPOCH_SECONDS_THRESHOLD ? epochValue * MS_PER_SECOND : epochValue;
   const parsed = new Date(ms);
   return Number.isNaN(parsed.getTime()) ? fallbackDate : parsed;
+}
+function buildLocalDate(year, month, day) {
+  const parsed = new Date(year, month - 1, day);
+  if (Number.isNaN(parsed.getTime()) || parsed.getFullYear() !== year || parsed.getMonth() !== month - 1 || parsed.getDate() !== day) {
+    return null;
+  }
+  return parsed;
+}
+function normalizeDayCount(value) {
+  if (typeof value === "number") {
+    return Number.isInteger(value) && value > 0 ? Math.min(value, MAX_DAYS) : DEFAULT_DAYS;
+  }
+  const trimmed = String(value ?? "").trim();
+  if (!/^\d+$/.test(trimmed)) return DEFAULT_DAYS;
+  const parsed = parseInt(trimmed, 10);
+  return parsed > 0 ? Math.min(parsed, MAX_DAYS) : DEFAULT_DAYS;
 }
 function parseStartDate(startDateInput, fallbackDate) {
   if (startDateInput == null || startDateInput === "") {
@@ -74,11 +98,12 @@ function parseStartDate(startDateInput, fallbackDate) {
   if (/^\d{9,14}$/.test(trimmedInput)) {
     return epochToDate(Number(trimmedInput), fallbackDate);
   }
-  const ymdMatch = trimmedInput.match(/^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})$/);
-  if (ymdMatch) {
-    const [, yearStr, monthStr, dayStr] = ymdMatch;
-    const parsed2 = new Date(parseInt(yearStr, 10), parseInt(monthStr, 10) - 1, parseInt(dayStr, 10));
-    return Number.isNaN(parsed2.getTime()) ? fallbackDate : parsed2;
+  const datePartMatch = trimmedInput.match(/^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})/);
+  if (datePartMatch) {
+    const [, yearStr, monthStr, dayStr] = datePartMatch;
+    const parsed2 = buildLocalDate(parseInt(yearStr, 10), parseInt(monthStr, 10), parseInt(dayStr, 10));
+    if (parsed2) return parsed2;
+    return fallbackDate;
   }
   const parsed = new Date(trimmedInput);
   return Number.isNaN(parsed.getTime()) ? fallbackDate : parsed;
@@ -95,10 +120,9 @@ function parseSavedParams(rawSetting) {
   try {
     const parsed = JSON.parse(rawSetting);
     if (!parsed || typeof parsed !== "object") return defaults;
-    const daysNum = parseInt(parsed.days, 10);
     return {
-      tag: typeof parsed.tag === "string" && parsed.tag.trim() ? parsed.tag.trim() : DEFAULT_TAG,
-      days: Number.isFinite(daysNum) && daysNum > 0 ? Math.min(daysNum, MAX_DAYS) : DEFAULT_DAYS,
+      tag: normalizeTagInput(parsed.tag),
+      days: normalizeDayCount(parsed.days),
       order: parsed.order === SORT_ORDER.REVERSE ? SORT_ORDER.REVERSE : SORT_ORDER.CHRONOLOGICAL
     };
   } catch {
@@ -115,12 +139,11 @@ function serializeSavedParams({ tagSelect, numberOfDays, sortOrder }) {
 function parseDailyJotInputs(result, fallbackDate) {
   const safeFallback = fallbackDate instanceof Date && !Number.isNaN(fallbackDate.getTime()) ? fallbackDate : /* @__PURE__ */ new Date();
   const [tagInput, startDateInput, numberDays, sortOrderInput] = Array.isArray(result) ? result : [];
-  const parsedDays = parseInt(numberDays, 10);
   const sortOrder = sortOrderInput === SORT_ORDER.REVERSE ? SORT_ORDER.REVERSE : SORT_ORDER.CHRONOLOGICAL;
   return {
     tagSelect: normalizeTagInput(tagInput),
     startDate: parseStartDate(startDateInput, safeFallback),
-    numberOfDays: Number.isFinite(parsedDays) && parsedDays > 0 ? Math.min(parsedDays, MAX_DAYS) : DEFAULT_DAYS,
+    numberOfDays: normalizeDayCount(numberDays),
     sortOrder,
     chronoOrder: sortOrder === SORT_ORDER.CHRONOLOGICAL
   };
@@ -133,6 +156,7 @@ function generateDates(startDate, days, tagSelect, chronoOrder) {
   if (dayCount === 0) {
     return [];
   }
+  const safeTag = normalizeTagInput(tagSelect);
   const monthFormatter = new Intl.DateTimeFormat(DATE_LOCALE, { month: "long" });
   const dates = [];
   for (let i = 0; i < dayCount; i++) {
@@ -141,7 +165,7 @@ function generateDates(startDate, days, tagSelect, chronoOrder) {
     const day = date.getDate();
     const suffix = getSuffix(day);
     const monthName = monthFormatter.format(date);
-    const formattedDate = `- @~/${tagSelect}/${monthName} ${day}${suffix}, ${date.getFullYear()}`;
+    const formattedDate = `- @~/${safeTag}/${monthName} ${day}${suffix}, ${date.getFullYear()}`;
     dates.push(formattedDate);
   }
   return chronoOrder ? dates : dates.reverse();
@@ -161,15 +185,25 @@ function formatGenerationSummary({ generatedAt, tagSelect, numberOfDays, startDa
   });
   const orderLabel = sortOrder === SORT_ORDER.REVERSE ? "Reverse" : "Chronological";
   const daysLabel = numberOfDays === 1 ? "1 day" : `${numberOfDays} days`;
-  return `- *Generated on ${timestamp} \xB7 Tag: ${tagSelect} \xB7 ${daysLabel} (${orderLabel}) \xB7 Start: ${startLabel}*`;
+  const safeTag = normalizeTagInput(tagSelect).replace(/\*/g, "\\*");
+  return `- *Generated on ${timestamp} \xB7 Tag: ${safeTag} \xB7 ${daysLabel} (${orderLabel}) \xB7 Start: ${startLabel}*`;
 }
 
 // anp-16-daily-jots-generator/lib/api/amplenoteApi.js
+var cachedParams = null;
 function loadSavedParams(app) {
+  if (cachedParams) return { ...cachedParams };
   const raw = app?.settings?.[SETTINGS_KEY_PREVIOUS_PARAM];
   return parseSavedParams(raw);
 }
 async function saveParams(app, params) {
+  cachedParams = parseSavedParams(
+    serializeSavedParams({
+      tagSelect: params.tagSelect,
+      numberOfDays: params.numberOfDays,
+      sortOrder: params.sortOrder
+    })
+  );
   if (typeof app?.setSetting !== "function") return;
   try {
     await app.setSetting(SETTINGS_KEY_PREVIOUS_PARAM, serializeSavedParams(params));
@@ -179,41 +213,35 @@ async function saveParams(app, params) {
 }
 async function promptDailyJotsConfig(app, { defaultStartDateSeconds, savedParams }) {
   if (typeof app?.prompt !== "function") {
-    console.error("[DailyJots] app.prompt is unavailable.");
-    return null;
+    throw new Error("The plugin host did not provide a prompt dialog.");
   }
-  try {
-    return await app.prompt(PROMPT_TITLE, {
-      inputs: [
-        {
-          label: PROMPT_INPUTS.TAGS_LABEL,
-          type: "tags",
-          limit: 1,
-          value: savedParams.tag
-        },
-        {
-          label: PROMPT_INPUTS.START_DATE_LABEL,
-          type: "date",
-          value: defaultStartDateSeconds
-        },
-        {
-          label: PROMPT_INPUTS.DAYS_LABEL,
-          type: "string",
-          placeholder: PROMPT_INPUTS.DAYS_PLACEHOLDER,
-          value: String(savedParams.days)
-        },
-        {
-          label: PROMPT_INPUTS.SORT_ORDER_LABEL,
-          type: "select",
-          value: savedParams.order,
-          options: PROMPT_INPUTS.SORT_ORDER_OPTIONS
-        }
-      ]
-    });
-  } catch (error) {
-    console.error("[DailyJots] Failed to open configuration prompt:", error);
-    return null;
-  }
+  return app.prompt(PROMPT_TITLE, {
+    inputs: [
+      {
+        label: PROMPT_INPUTS.TAGS_LABEL,
+        type: "tags",
+        limit: 1,
+        value: savedParams.tag
+      },
+      {
+        label: PROMPT_INPUTS.START_DATE_LABEL,
+        type: "date",
+        value: defaultStartDateSeconds
+      },
+      {
+        label: PROMPT_INPUTS.DAYS_LABEL,
+        type: "string",
+        placeholder: PROMPT_INPUTS.DAYS_PLACEHOLDER,
+        value: String(savedParams.days)
+      },
+      {
+        label: PROMPT_INPUTS.SORT_ORDER_LABEL,
+        type: "select",
+        value: savedParams.order,
+        options: PROMPT_INPUTS.SORT_ORDER_OPTIONS
+      }
+    ]
+  });
 }
 async function showAlert(app, message) {
   if (typeof app?.alert !== "function") return;
@@ -233,14 +261,32 @@ async function insertMarkdownAtCursor(app, markdown) {
       if (replaced !== false) {
         return "";
       }
+      console.warn("[DailyJots] replaceSelection returned false; the selection may have been lost.");
     } catch (error) {
-      console.warn("[DailyJots] replaceSelection failed, falling back to string return:", error);
+      console.warn("[DailyJots] replaceSelection failed:", error);
     }
   }
-  return markdown;
+  await showAlert(app, INSERT_FALLBACK_MESSAGE);
+  return null;
 }
 
 // anp-16-daily-jots-generator/daily-jots-generator.js
+async function confirmLargeList(app, numberOfDays) {
+  if (numberOfDays <= LARGE_LIST_CONFIRM_THRESHOLD) return true;
+  if (typeof app?.prompt !== "function") return true;
+  try {
+    const answer = await app.prompt(
+      `This will generate ${numberOfDays} daily jot bullets. Continue?`,
+      {
+        inputs: [{ label: "Generate this many days?", type: "checkbox", value: true }]
+      }
+    );
+    return Array.isArray(answer) ? answer[0] !== false : answer !== false;
+  } catch (error) {
+    console.warn("[DailyJots] Large-list confirmation failed; proceeding:", error);
+    return true;
+  }
+}
 var plugin = {
   insertText: {
     /**
@@ -251,15 +297,29 @@ var plugin = {
       try {
         const today = /* @__PURE__ */ new Date();
         const savedParams = loadSavedParams(app);
-        const result = await promptDailyJotsConfig(app, {
-          defaultStartDateSeconds: toUnixSeconds(today),
-          savedParams
-        });
+        let result;
+        try {
+          result = await promptDailyJotsConfig(app, {
+            defaultStartDateSeconds: toUnixSeconds(today),
+            savedParams
+          });
+        } catch (error) {
+          console.error("[DailyJots] Failed to open configuration prompt:", error);
+          await showAlert(app, `Couldn't open the Daily Jots dialog: ${error?.message || error}`);
+          return "";
+        }
         if (!result) {
           await notifyCancelled(app);
           return "";
         }
         const { tagSelect, startDate, numberOfDays, sortOrder, chronoOrder } = parseDailyJotInputs(result, today);
+        if (!await confirmLargeList(app, numberOfDays)) {
+          await notifyCancelled(app);
+          return "";
+        }
+        if (numberOfDays > LARGE_LIST_CONFIRM_THRESHOLD) {
+          app?.context?.setStatus?.(`Generating ${numberOfDays} daily jots\u2026`);
+        }
         const dates = generateDates(startDate, numberOfDays, tagSelect, chronoOrder);
         const summaryBullet = formatGenerationSummary({
           generatedAt: today,
@@ -270,7 +330,7 @@ var plugin = {
         });
         const insertionResult = await insertMarkdownAtCursor(app, [...dates, summaryBullet].join("\n"));
         await saveParams(app, { tagSelect, numberOfDays, sortOrder });
-        return insertionResult;
+        return insertionResult ?? "";
       } catch (error) {
         console.error("[DailyJots] Failed to generate Daily Jots list:", error);
         await showAlert(app, `Failed to generate Daily Jots list: ${error?.message || error}`);
