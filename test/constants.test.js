@@ -5,6 +5,8 @@ import {
     DEFAULT_SORT_ORDER,
     DEFAULT_TAG,
     EPOCH_SECONDS_THRESHOLD,
+    INSERT_FALLBACK_MESSAGE,
+    LARGE_LIST_CONFIRM_THRESHOLD,
     MAX_DAYS,
     MS_PER_SECOND,
     PROMPT_INPUTS,
@@ -37,6 +39,13 @@ describe("constants — Happy Path", () => {
         ]);
         expect(typeof CANCEL_MESSAGE).toBe("string");
         expect(CANCEL_MESSAGE.length).toBeGreaterThan(0);
+    });
+
+    it("defines the insertion-fallback message and a large-list threshold below MAX_DAYS", () => {
+        expect(typeof INSERT_FALLBACK_MESSAGE).toBe("string");
+        expect(INSERT_FALLBACK_MESSAGE.length).toBeGreaterThan(0);
+        expect(LARGE_LIST_CONFIRM_THRESHOLD).toBeGreaterThan(DEFAULT_DAYS);
+        expect(LARGE_LIST_CONFIRM_THRESHOLD).toBeLessThan(MAX_DAYS);
     });
 
     it("defines time conversion constants accurately", () => {

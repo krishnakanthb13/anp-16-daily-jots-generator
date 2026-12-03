@@ -3,6 +3,7 @@ import {
     formatGenerationSummary,
     generateDates,
     getSuffix,
+    normalizeDayCount,
     normalizeTagInput,
     parseDailyJotInputs,
     parseSavedParams,
@@ -29,6 +30,14 @@ describe("dateUtils — Happy Path", () => {
         expect(getSuffix(22)).toBe("nd");
         expect(getSuffix(23)).toBe("rd");
         expect(getSuffix(31)).toBe("st");
+    });
+
+    it("uses the last two digits for the teen exception beyond 31", () => {
+        expect(getSuffix(101)).toBe("st");
+        expect(getSuffix(111)).toBe("th");
+        expect(getSuffix(112)).toBe("th");
+        expect(getSuffix(113)).toBe("th");
+        expect(getSuffix(121)).toBe("st");
     });
 
     it("generates chronological bullet entries across month/year boundaries", () => {
@@ -94,6 +103,70 @@ describe("dateUtils — Edge Cases", () => {
         expect(normalizeTagInput("   ")).toBe(DEFAULT_TAG);
         expect(normalizeTagInput([])).toBe(DEFAULT_TAG);
         expect(normalizeTagInput(null)).toBe(DEFAULT_TAG);
+    });
+
+    it("strips tag prefixes/slashes and rejects control characters", () => {
+        expect(normalizeTagInput("#daily-jots")).toBe("daily-jots");
+        expect(normalizeTagInput("@~/work")).toBe("work");
+        expect(normalizeTagInput("/work/")).toBe("work");
+        expect(normalizeTagInput("work\n- injected")).toBe(DEFAULT_TAG);
+        expect(normalizeTagInput("work\ttab")).toBe(DEFAULT_TAG);
+        expect(normalizeTagInput("back\\slash")).toBe(DEFAULT_TAG);
+    });
+
+    it("never emits tag-controlled newlines or a double @~/ prefix in generated bullets", () => {
+        const lines = generateDates(new Date(2026, 11, 3), 2, "work\n- evil", true);
+        expect(lines).toEqual([
+            "- @~/daily-jots/December 3rd, 2026",
+            "- @~/daily-jots/December 4th, 2026"
+        ]);
+        const prefixed = generateDates(new Date(2026, 11, 3), 1, "@~/work", true);
+        expect(prefixed).toEqual(["- @~/work/December 3rd, 2026"]);
+    });
+
+    it("escapes asterisks in the summary tag so italics stay intact", () => {
+        const summary = formatGenerationSummary({
+            generatedAt: new Date(2026, 11, 3, 19, 9),
+            tagSelect: "my*tag*",
+            numberOfDays: 1,
+            startDate: new Date(2026, 11, 3),
+            sortOrder: SORT_ORDER.CHRONOLOGICAL
+        });
+        expect(summary).toContain("Tag: my\\*tag\\*");
+        expect(summary.endsWith("*")).toBe(true);
+    });
+
+    it("normalizes day counts strictly and rejects malformed numeric strings", () => {
+        expect(normalizeDayCount("5")).toBe(5);
+        expect(normalizeDayCount("  7 ")).toBe(7);
+        expect(normalizeDayCount(3)).toBe(3);
+        expect(normalizeDayCount("0")).toBe(DEFAULT_DAYS);
+        expect(normalizeDayCount("-3")).toBe(DEFAULT_DAYS);
+        expect(normalizeDayCount("1e3")).toBe(DEFAULT_DAYS);
+        expect(normalizeDayCount("10.9")).toBe(DEFAULT_DAYS);
+        expect(normalizeDayCount("abc")).toBe(DEFAULT_DAYS);
+        expect(normalizeDayCount("")).toBe(DEFAULT_DAYS);
+        expect(normalizeDayCount("9999999")).toBe(MAX_DAYS);
+    });
+
+    it("rejects impossible calendar dates instead of rolling them over", () => {
+        const fallback = new Date(2026, 11, 3);
+        expect(parseStartDate("2026-02-30", fallback)).toBe(fallback);
+        expect(parseStartDate("2026-13-01", fallback)).toBe(fallback);
+        expect(parseStartDate("2026-00-10", fallback)).toBe(fallback);
+        expect(parseStartDate("2026-12-03", fallback).getDate()).toBe(3);
+    });
+
+    it("parses the date portion of an ISO datetime as a local calendar day", () => {
+        const fallback = new Date(2026, 0, 1);
+        const parsed = parseStartDate("2026-12-03T00:00:00.000Z", fallback);
+        expect(parsed.getFullYear()).toBe(2026);
+        expect(parsed.getMonth()).toBe(11);
+        expect(parsed.getDate()).toBe(3);
+        expect(parsed.getHours()).toBe(0);
+
+        const withOffset = parseStartDate("2026-12-03T23:30:00-05:00", fallback);
+        expect(withOffset.getDate()).toBe(3);
     });
 
     it("parses Date, epoch seconds, epoch ms, numeric string, YYYY-MM-DD, and invalid inputs", () => {

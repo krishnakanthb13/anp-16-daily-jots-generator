@@ -3,6 +3,7 @@ import {
     CANCEL_MESSAGE,
     DEFAULT_DAYS,
     DEFAULT_TAG,
+    INSERT_FALLBACK_MESSAGE,
     PROMPT_TITLE,
     SETTINGS_KEY_PREVIOUS_PARAM,
     SORT_ORDER
@@ -12,6 +13,7 @@ import {
     loadSavedParams,
     notifyCancelled,
     promptDailyJotsConfig,
+    resetSavedParamsCache,
     saveParams,
     showAlert
 } from "../lib/api/amplenoteApi.js";
@@ -31,6 +33,10 @@ function createMockApp(overrides = {}) {
         ...overrides
     };
 }
+
+beforeEach(() => {
+    resetSavedParamsCache();
+});
 
 describe("amplenoteApi — Happy Path", () => {
     it("loads and saves Previous Parameters [Do not Edit!] via app.settings and app.setSetting", async () => {
@@ -54,6 +60,25 @@ describe("amplenoteApi — Happy Path", () => {
         expect(loadSavedParams(app)).toEqual({
             tag: "-0-planner",
             days: 7,
+            order: SORT_ORDER.REVERSE
+        });
+    });
+
+    it("prefers the in-memory cache over a stale app.settings snapshot", async () => {
+        const app = createMockApp();
+        // Simulate the documented gap: setSetting succeeds but app.settings is not yet updated.
+        app.setSetting = jest.fn().mockResolvedValue(undefined);
+        app.settings[SETTINGS_KEY_PREVIOUS_PARAM] = JSON.stringify({
+            tag: "old-tag",
+            days: 3,
+            order: SORT_ORDER.CHRONOLOGICAL
+        });
+
+        await saveParams(app, { tagSelect: "new-tag", numberOfDays: 9, sortOrder: SORT_ORDER.REVERSE });
+
+        expect(loadSavedParams(app)).toEqual({
+            tag: "new-tag",
+            days: 9,
             order: SORT_ORDER.REVERSE
         });
     });
@@ -104,48 +129,49 @@ describe("amplenoteApi — Happy Path", () => {
 });
 
 describe("amplenoteApi — Edge Cases", () => {
-    it("falls back to returning markdown when replaceSelection returns false or is unavailable", async () => {
-        const appFalse = createMockApp({
-            context: { replaceSelection: jest.fn().mockResolvedValue(false) }
-        });
-        expect(await insertMarkdownAtCursor(appFalse, "- item")).toBe("- item");
+    it("alerts and returns null when replaceSelection returns false or is unavailable", async () => {
+        const warnSpy = jest.spyOn(console, "warn").mockImplementation(() => {});
+        try {
+            const appFalse = createMockApp({
+                context: { replaceSelection: jest.fn().mockResolvedValue(false) }
+            });
+            expect(await insertMarkdownAtCursor(appFalse, "- item")).toBeNull();
+            expect(appFalse.alert).toHaveBeenCalledWith(INSERT_FALLBACK_MESSAGE);
 
-        const appNoCtx = createMockApp({ context: undefined });
-        expect(await insertMarkdownAtCursor(appNoCtx, "- item")).toBe("- item");
+            const appNoCtx = createMockApp({ context: undefined });
+            expect(await insertMarkdownAtCursor(appNoCtx, "- item")).toBeNull();
+            expect(appNoCtx.alert).toHaveBeenCalledWith(INSERT_FALLBACK_MESSAGE);
+        } finally {
+            warnSpy.mockRestore();
+        }
     });
 
     it("handles missing app methods gracefully without throwing", async () => {
-        await expect(saveParams(null, { tagSelect: "a", numberOfDays: 1, sortOrder: "chronological" })).resolves.toBeUndefined();
-        await expect(showAlert({}, "hello")).resolves.toBeUndefined();
         expect(loadSavedParams(null)).toEqual({
             tag: DEFAULT_TAG,
             days: DEFAULT_DAYS,
             order: SORT_ORDER.CHRONOLOGICAL
         });
+        await expect(saveParams(null, { tagSelect: "a", numberOfDays: 1, sortOrder: "chronological" })).resolves.toBeUndefined();
+        await expect(showAlert({}, "hello")).resolves.toBeUndefined();
     });
 });
 
 describe("amplenoteApi — Error Handling", () => {
-    it("logs and returns null if app.prompt is unavailable or throws", async () => {
-        const errorSpy = jest.spyOn(console, "error").mockImplementation(() => {});
-        try {
-            expect(
-                await promptDailyJotsConfig({}, { defaultStartDateSeconds: 1000, savedParams: { tag: "t", days: 1, order: "chronological" } })
-            ).toBeNull();
+    it("rejects promptDailyJotsConfig when app.prompt is unavailable or throws", async () => {
+        await expect(
+            promptDailyJotsConfig({}, { defaultStartDateSeconds: 1000, savedParams: { tag: "t", days: 1, order: "chronological" } })
+        ).rejects.toThrow(/prompt dialog/i);
 
-            const failingApp = createMockApp({
-                prompt: jest.fn().mockRejectedValue(new Error("Prompt crashed"))
-            });
-            expect(
-                await promptDailyJotsConfig(failingApp, {
-                    defaultStartDateSeconds: 1000,
-                    savedParams: { tag: "t", days: 1, order: "chronological" }
-                })
-            ).toBeNull();
-            expect(errorSpy).toHaveBeenCalled();
-        } finally {
-            errorSpy.mockRestore();
-        }
+        const failingApp = createMockApp({
+            prompt: jest.fn().mockRejectedValue(new Error("Prompt crashed"))
+        });
+        await expect(
+            promptDailyJotsConfig(failingApp, {
+                defaultStartDateSeconds: 1000,
+                savedParams: { tag: "t", days: 1, order: "chronological" }
+            })
+        ).rejects.toThrow("Prompt crashed");
     });
 
     it("logs errors without crashing when setSetting or alert rejects", async () => {
@@ -166,7 +192,7 @@ describe("amplenoteApi — Error Handling", () => {
         }
     });
 
-    it("logs a warning and falls back to returning markdown when replaceSelection throws", async () => {
+    it("logs a warning, alerts, and returns null when replaceSelection throws", async () => {
         const warnSpy = jest.spyOn(console, "warn").mockImplementation(() => {});
         try {
             const app = createMockApp({
@@ -175,7 +201,8 @@ describe("amplenoteApi — Error Handling", () => {
                 }
             });
             const result = await insertMarkdownAtCursor(app, "- @~/daily-jots/December 3rd, 2026");
-            expect(result).toBe("- @~/daily-jots/December 3rd, 2026");
+            expect(result).toBeNull();
+            expect(app.alert).toHaveBeenCalledWith(INSERT_FALLBACK_MESSAGE);
             expect(warnSpy).toHaveBeenCalled();
         } finally {
             warnSpy.mockRestore();
