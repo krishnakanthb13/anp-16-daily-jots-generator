@@ -1,14 +1,13 @@
 Test Report — daily-jots-generator (anp-16)
 =============================================
 Date: 2026-12-03
-Command: npx jest "anp-16-daily-jots-generator/test" --verbose --no-color
-Duration: 3.702 s
+Command: node --experimental-vm-modules node_modules/jest/bin/jest.js "anp-16-daily-jots-generator/test" --verbose
 
 Summary Metrics
 ---------------
 Total test suites   : 4 (4 passed, 0 failed)
-Total tests         : 30
-Passed              : 30
+Total tests         : 43
+Passed              : 43
 Failed              : 0
 Skipped             : 0
 Confidence Score    : 10/10
@@ -16,23 +15,23 @@ Regression Coverage : Yes
 
 Suite Breakdown
 ---------------
-1. test/constants.test.js (3/3 passed)
-   - Happy Path: default configuration, setting key, sort order options, time conversion constants.
+1. test/constants.test.js (4/4 passed)
+   - Happy Path: default configuration, setting key, sort order options, time conversion constants, insertion-fallback message, large-list threshold bounds.
 
-2. test/dateUtils.test.js (13/13 passed)
-   - Happy Path: Unix timestamp conversion, ordinal suffixes (1..31), chronological & reverse generation across month/year boundaries, summary bullet formatting (singular/plural), saved parameter serialization roundtrip.
-   - Edge Cases: array/CSV/blank tag normalization, date parsing (Date, epoch seconds/ms, numeric string, YYYY-MM-DD, invalid), non-array prompt result & invalid fallback, non-positive/invalid generateDates inputs.
+2. test/dateUtils.test.js (20/20 passed)
+   - Happy Path: Unix timestamp conversion, ordinal suffixes (1..31 + last-two-digits rule beyond 31), chronological & reverse generation across month/year boundaries, summary bullet formatting (singular/plural), saved parameter serialization roundtrip.
+   - Edge Cases: tag normalization & prefix stripping, control-character rejection, no newline/double-prefix injection in bullets, summary-tag asterisk escaping, strict day-count normalization, impossible calendar dates rejected, ISO datetime parsed as local day, non-array prompt result & invalid fallback, non-positive/invalid generateDates inputs.
    - Error Handling & Security: malformed/non-object Previous Parameters JSON fallback, MAX_DAYS (3650) clamping.
    - Regression: bullet prefix "- @~/" with zero trailing backslash or "\~" escaping.
 
-3. test/amplenoteApi.test.js (9/9 passed)
-   - Happy Path: loadSavedParams/saveParams using "Previous Parameters [Do not Edit!]", promptDailyJotsConfig (tags, native date picker, string, select), notifyCancelled/showAlert, insertMarkdownAtCursor returning "".
-   - Edge Cases: replaceSelection returning false or missing app.context/app methods.
-   - Error Handling: app.prompt unavailable/rejecting, setSetting/alert rejection logging, replaceSelection throwing with string fallback.
+3. test/amplenoteApi.test.js (10/10 passed)
+   - Happy Path: loadSavedParams/saveParams with in-memory cache, promptDailyJotsConfig (tags, native date picker, string, select), notifyCancelled/showAlert, insertMarkdownAtCursor returning "".
+   - Edge Cases: replaceSelection returning false/unavailable → alert + null, missing app.context/app methods.
+   - Error Handling: app.prompt unavailable/rejecting throws (cancel vs failure distinguished), setSetting/alert rejection logging, replaceSelection throwing with alert + null (no raw-Markdown fallback).
 
-4. test/daily-jots-generator.test.js (5/5 passed)
-   - Happy Path: full "List" execution with bullet list + summary bullet, replaceSelection insertion, Previous Parameters persistence & pre-filling on subsequent runs.
-   - Edge Cases: prompt cancellation alert without persistence, fallback string return when replaceSelection returns false.
+4. test/daily-jots-generator.test.js (9/9 passed)
+   - Happy Path: full "List" execution with bullet list + summary bullet, replaceSelection insertion, Previous Parameters persistence & pre-filling, cache-based prefill over a stale settings snapshot.
+   - Edge Cases: prompt cancellation alert without persistence, prompt failure reported as error (not cancel), insertion-unavailable alert while still persisting, large-list confirmation (declined → cancelled; confirmed → status set).
    - Error Handling: top-level error boundary logging, alert notification, and safe "" return.
 
 Raw Log: ./daily-jots-generator.test.log
