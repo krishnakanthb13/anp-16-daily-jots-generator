@@ -23,7 +23,9 @@ anp-16-daily-jots-generator/
 ├── README.md                            ← User guide and quick start
 ├── CODE_DOCUMENTATION.md                ← This file
 ├── DESIGN_PHILOSOPHY.md                 ← Design rationale
-└── SECURITY.md                          ← Security audit log
+├── SECURITY.md                          ← Security audit log
+├── ds.md                                ← Deep audit and resolution log
+└── LICENSE                              ← GNU GPLv3 license
 ```
 
 ---
@@ -32,12 +34,13 @@ anp-16-daily-jots-generator/
 
 ### 1. Entry Point ([`./daily-jots-generator.js`](./daily-jots-generator.js))
 Exports the Amplenote plugin object with a single `insertText["List"]` action wrapped in a top-level `try/catch` boundary:
-1. Captures `today = new Date()` and loads persisted defaults via `loadSavedParams(app)`.
-2. Opens the configuration dialog via `promptDailyJotsConfig(app, { defaultStartDateSeconds, savedParams })`.
+1. Captures `today = new Date()` and loads persisted defaults via `loadSavedParams(app)` (in-memory cache first, then `app.settings`).
+2. Opens the configuration dialog via `promptDailyJotsConfig(app, { defaultStartDateSeconds, savedParams })`. A **prompt failure** (missing host prompt or a rejecting call) is caught locally and surfaced as an error alert — distinct from a genuine user cancellation (`null`), which shows the cancellation notice.
 3. If cancelled (`!result`), awaits `notifyCancelled(app)` and returns `""`.
-4. Normalizes inputs with `parseDailyJotInputs(result, today)`, generates bullet lines via `generateDates(...)`, and builds the trailing summary bullet with `formatGenerationSummary(...)`.
-5. Inserts the Markdown list at the cursor via `insertMarkdownAtCursor(app, [...dates, summaryBullet].join("\n"))`, saves the latest preferences via `saveParams(app, ...)`, and returns the insertion result (`""` on `replaceSelection` success, or the Markdown string fallback).
-6. On unexpected error, logs via `console.error`, notifies the user with `showAlert(app, ...)`, and returns `""`.
+4. Normalizes inputs with `parseDailyJotInputs(result, today)`. For more than `LARGE_LIST_CONFIRM_THRESHOLD` (`366`) days, asks the user to confirm and shows a status via `app.context.setStatus` before building.
+5. Generates bullet lines via `generateDates(...)` and builds the trailing summary bullet with `formatGenerationSummary(...)`.
+6. Inserts the Markdown list at the cursor via `insertMarkdownAtCursor(app, ...)`, saves the latest preferences via `saveParams(app, ...)`, and returns the insertion result (`""` on `replaceSelection` success; `null`/unavailable triggers an alert and the handler returns `""`).
+7. On unexpected error, logs via `console.error`, notifies the user with `showAlert(app, ...)`, and returns `""`.
 
 ### 2. Constants ([`./lib/constants.js`](./lib/constants.js))
 Centralizes all configuration defaults and UI strings:
@@ -45,22 +48,24 @@ Centralizes all configuration defaults and UI strings:
 - `SORT_ORDER` (`{ CHRONOLOGICAL: "chronological", REVERSE: "reverse" }`) and `DEFAULT_SORT_ORDER`.
 - `SETTINGS_KEY_PREVIOUS_PARAM` (`"Previous Parameters [Do not Edit!]"`).
 - `PROMPT_TITLE`, `PROMPT_INPUTS`, `CANCEL_MESSAGE`, `DATE_LOCALE` (`"en-US"`).
+- `INSERT_FALLBACK_MESSAGE` (shown when cursor insertion is unavailable) and `LARGE_LIST_CONFIRM_THRESHOLD` (`366`, the point above which the user is asked to confirm).
 - `MS_PER_SECOND` (`1000`), `EPOCH_SECONDS_THRESHOLD` (`1e11`).
 
 ### 3. Pure Date & Formatting Utilities ([`./lib/dateUtils.js`](./lib/dateUtils.js))
 Pure, side-effect-free helpers (zero `app.*` references):
 - `toUnixSeconds(date)`: Converts a `Date` to Unix epoch seconds for `type: "date"` prompt defaults.
-- `getSuffix(day)`: Computes English ordinal suffixes (`st`, `nd`, `rd`, `th`), handling `11th`–`13th` exceptions.
-- `normalizeTagInput(tagInput)`: Accepts either a string (including comma-separated tags) or an array and returns the primary trimmed tag or `DEFAULT_TAG`.
-- `parseStartDate(startDateInput, fallbackDate)`: Uses `epochToDate()` to normalize Unix seconds, milliseconds, numeric strings, `Date` instances, local `YYYY-MM-DD` strings, and general date strings, falling back safely on invalid values.
-- `parseSavedParams(rawSetting)` / `serializeSavedParams(params)`: Safe JSON serialization/deserialization for `Previous Parameters [Do not Edit!]`, clamping `days` to `MAX_DAYS`.
-- `parseDailyJotInputs(result, fallbackDate)`: Safely destructures the 4-element prompt result array and computes `{ tagSelect, startDate, numberOfDays, sortOrder, chronoOrder }`.
-- `generateDates(startDate, days, tagSelect, chronoOrder)`: Validates `startDate` and clamps `days` (`1..MAX_DAYS`), formats `- @~/<tag>/<Month> <Day><suffix>, <Year>` using a hoisted `Intl.DateTimeFormat`, and reverses when `chronoOrder` is `false`.
-- `formatGenerationSummary({ generatedAt, tagSelect, numberOfDays, startDate, sortOrder })`: Returns a single italic summary bullet (`- *Generated on ...*`).
+- `getSuffix(day)`: Computes English ordinal suffixes (`st`, `nd`, `rd`, `th`) using the last-two-digits rule (`11th`–`13th` are always `th`, so `111th`/`112th`/`113th` are correct too).
+- `normalizeTagInput(tagInput)`: Accepts either a string (including comma-separated tags) or an array, strips a leading `#`/`@~/` and surrounding slashes, and rejects control characters/backslashes — returning the primary trimmed tag or `DEFAULT_TAG`.
+- `normalizeDayCount(value)`: Accepts only whole numbers or plain digit strings and clamps to `1..MAX_DAYS`; anything else (including `0`, negatives, `1e3`, decimals, text) falls back to `DEFAULT_DAYS`.
+- `parseStartDate(startDateInput, fallbackDate)`: Normalizes Unix seconds/ms, numeric strings, `Date` instances, and calendar strings. Calendar dates (`YYYY-MM-DD` and the date portion of ISO datetimes) are built as **local** calendar days, and impossible dates (`2026-02-30`, `2026-13-01`) are rejected rather than rolled over.
+- `parseSavedParams(rawSetting)` / `serializeSavedParams(params)`: Safe JSON serialization/deserialization for `Previous Parameters [Do not Edit!]`, normalizing `tag` and `days` through the helpers above.
+- `parseDailyJotInputs(result, fallbackDate)`: Safely destructures the 4-element prompt result array and computes `{ tagSelect, startDate, numberOfDays, sortOrder, chronoOrder }` using `normalizeTagInput`, `parseStartDate`, and `normalizeDayCount`.
+- `generateDates(startDate, days, tagSelect, chronoOrder)`: Validates `startDate`, clamps `days` (`1..MAX_DAYS`), normalizes the tag defensively, formats `- @~/<tag>/<Month> <Day><suffix>, <Year>` using a hoisted `Intl.DateTimeFormat`, and reverses when `chronoOrder` is `false`.
+- `formatGenerationSummary({ generatedAt, tagSelect, numberOfDays, startDate, sortOrder })`: Returns a single italic summary bullet (`- *Generated on ...*`), escaping asterisks in the tag so the italic wrapper can't be broken.
 
 ### 4. Amplenote API Wrappers ([`./lib/api/amplenoteApi.js`](./lib/api/amplenoteApi.js))
 Isolates all `app.*` interactions with availability guards and `try/catch` error handling:
-- `loadSavedParams(app)` / `saveParams(app, params)`: Reads `app.settings[SETTINGS_KEY_PREVIOUS_PARAM]` and persists JSON via `app.setSetting`.
-- `promptDailyJotsConfig(app, { defaultStartDateSeconds, savedParams })`: Launches `app.prompt` with `"tags"`, `"date"`, `"string"`, and `"select"` inputs.
+- `loadSavedParams(app)` / `saveParams(app, params)`: Reads `app.settings[SETTINGS_KEY_PREVIOUS_PARAM]` (preferring a module-level cache that survives across invocations, since `app.setSetting` is not guaranteed to update `app.settings` before the next run) and persists JSON via `app.setSetting`. `resetSavedParamsCache()` clears the cache (used by tests).
+- `promptDailyJotsConfig(app, { defaultStartDateSeconds, savedParams })`: Launches `app.prompt` with `"tags"`, `"date"`, `"string"`, and `"select"` inputs. Resolves to `null` **only** for user cancellation; a missing `app.prompt` or a rejecting call **throws**, so the caller can tell failure apart from cancel.
 - `showAlert(app, message)` / `notifyCancelled(app)`: Safely invokes `app.alert`.
-- `insertMarkdownAtCursor(app, markdown)`: Attempts `await app.context.replaceSelection(markdown)` and returns `""` when `replaced !== false`; logs a warning and returns `markdown` as a fallback if unavailable or rejected.
+- `insertMarkdownAtCursor(app, markdown)`: Attempts `await app.context.replaceSelection(markdown)` and returns `""` when `replaced !== false`. If the call is unavailable, returns `false`, or throws, it alerts the user (via `INSERT_FALLBACK_MESSAGE`) and returns `null` rather than returning raw Markdown that Amplenote would insert as escaped plain text.

@@ -24,7 +24,10 @@ An Amplenote plugin that inserts a clean, customizable bulleted list of Daily Jo
 - **Native Date Picker**: Pick any start date using Amplenote's `date` prompt control, defaulting automatically to today.
 - **Persistent Preferences (`Previous Parameters [Do not Edit!]`)**: Automatically remembers your last-used **Tag**, **Number of Days**, and **Sort Order** across sessions so you don't have to re-enter them every time.
 - **Chronological or Reverse Order**: Clear dropdown choice between `Chronological (Oldest → Newest)` and `Reverse Chronological (Newest → Oldest)`.
-- **Clean Bullet Output**: Inserts Markdown bullets via `app.context.replaceSelection` (avoiding backslash-escaped `~` and trailing `\` line breaks), capped safely at `MAX_DAYS = 3650`.
+- **Clean Bullet Output**: Inserts Markdown bullets via `app.context.replaceSelection` (avoiding backslash-escaped `~` and trailing `\` line breaks), capped safely at `MAX_DAYS = 3650`. If the cursor insertion path is unavailable, the plugin alerts you instead of inserting escaped plain text.
+- **Safe Tag Handling**: Tags are normalized (leading `#`/`@~/` stripped) and values containing control characters or backslashes are rejected, so a tag can never break out of a bullet or inject extra Markdown lines.
+- **Impossible Dates Rejected**: Calendar-shaped start dates such as `2026-02-30` fall back to today instead of silently rolling over to another day.
+- **Large-List Guard**: Generating more than `366` days asks for confirmation first and shows an in-progress status.
 - **Summary Bullet**: Appends a compact italic summary line showing the generation timestamp, tag, day count, sort order, and start date:
   ```markdown
   - @~/-0-planner/December 5th, 2026
@@ -39,19 +42,21 @@ An Amplenote plugin that inserts a clean, customizable bulleted list of Daily Jo
 
 | Setting Key | Managed By | Default | Description |
 |---|---|---|---|
-| `Previous Parameters [Do not Edit!]` | Plugin (`app.setSetting`) | `{"tag":"daily-jots","days":10,"order":"chronological"}` | Stores your last-used tag, day count (clamped to `3650`), and sort order as JSON. Start Date always defaults to today. |
+| `Previous Parameters [Do not Edit!]` | Plugin (`app.setSetting`) | `{"tag":"daily-jots","days":10,"order":"chronological"}` | Stores your last-used tag, day count (clamped to `3650`; invalid/incomplete values fall back to `10`), and sort order as JSON. Start Date always defaults to today. |
+
+> **Note on day counts:** only plain whole numbers are accepted. Values like `0`, `-3`, `1e3`, `10.9`, or text fall back to the default (`10`) rather than being partially parsed.
 
 ---
 
 ## Development, Testing & Verification
 
 ```bash
-# Format & lint
-npx prettier --check "anp-16-daily-jots-generator/daily-jots-generator.js" "anp-16-daily-jots-generator/lib/**/*.js" "anp-16-daily-jots-generator/test/*.js"
-npx eslint "anp-16-daily-jots-generator/"
+# Format & lint (local binaries; avoids npx notices)
+node node_modules/prettier/bin/prettier.cjs --check "anp-16-daily-jots-generator/daily-jots-generator.js" "anp-16-daily-jots-generator/lib/**/*.js" "anp-16-daily-jots-generator/test/*.js"
+node node_modules/eslint/bin/eslint.js "anp-16-daily-jots-generator/daily-jots-generator.js" "anp-16-daily-jots-generator/lib" "anp-16-daily-jots-generator/test"
 
-# Run Jest unit & regression tests (Windows PowerShell)
-$env:NODE_OPTIONS="--experimental-vm-modules"; npx jest "anp-16-daily-jots-generator/test" --verbose
+# Run Jest unit & regression tests (local binary; avoids an npx network fetch)
+node --experimental-vm-modules node_modules/jest/bin/jest.js "anp-16-daily-jots-generator/test" --verbose
 
 # Bundle compiled output
 node esbuild.js 16
@@ -64,4 +69,11 @@ node esbuild.js 16
 - [Code Documentation](./CODE_DOCUMENTATION.md) — Architecture and module-by-module API reference.
 - [Design Philosophy](./DESIGN_PHILOSOPHY.md) — Rationale behind prompt UX, Markdown insertion, and persistence choices.
 - [Security Audit](./SECURITY.md) — Vulnerability scan results and dependency audit.
-- [Test Report](./test/daily-jots-generator.test.md) — Automated Jest coverage (4 suites, 30 tests).
+- [Test Report](./test/daily-jots-generator.test.md) — Automated Jest coverage (4 suites, 43 tests).
+- [Audit](./ds.md) — Findings, fixes, and verification notes.
+
+---
+
+## License
+
+Licensed under the GNU General Public License v3.0 — see [LICENSE](./LICENSE).
